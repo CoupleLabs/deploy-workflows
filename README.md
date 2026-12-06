@@ -1,6 +1,6 @@
 # CoupleLabs 静态网站发布
 
-每个应用自行测试和打包。这个共享工作流从调用方本次 GitHub Actions 运行中下载构建产物，在调用方的 `production` 环境中通过 SSH 交付给 Linux 服务器。适用于腾讯云 Lighthouse 上独立发布的静态 Web 站点。
+每个应用自行测试和打包。这个共享发布动作从调用方本次 GitHub Actions 运行中下载构建产物，在调用方的 `production` 环境中通过 SSH 交付给 Linux 服务器。适用于腾讯云 Lighthouse 上独立发布的静态 Web 站点。
 
 ## 一次性接入
 
@@ -19,20 +19,29 @@
 
 同一台服务器上的项目可以通过限制到指定仓库的组织变量，共用 `WEB_HOST` 和 `WEB_KNOWN_HOSTS`。各项目的私钥保存在各自的生产环境中。
 
-## 调用工作流
+## 调用共享发布动作
 
 构建作业将静态产物目录的**内容**打包为 `web.tar.gz`，例如 `tar -C dist -czf web.tar.gz .`。使用 `actions/upload-artifact` 上传这个文件，默认产物名为 `production-web`。归档根目录需要 `index.html` 和至少一个 `assets/*.js` 文件。示例中的 `REVIEWED_COMMIT_SHA` 请替换为审核过的完整提交 ID。
 
 ```yaml
 deploy:
   needs: build
-  uses: CoupleLabs/deploy-workflows/.github/workflows/publish-static-web.yml@REVIEWED_COMMIT_SHA
-  with:
-    site_url: https://www.example.com/
-    verify_only: ${{ inputs.verify_only }}
+  runs-on: ubuntu-latest
+  timeout-minutes: 10
+  environment:
+    name: production
+    url: https://www.example.com/
+  steps:
+    - uses: CoupleLabs/deploy-workflows@REVIEWED_COMMIT_SHA
+      with:
+        ssh_key: ${{ secrets.WEB_DEPLOY_KEY }}
+        known_hosts: ${{ vars.WEB_KNOWN_HOSTS }}
+        deploy_user: ${{ vars.WEB_DEPLOY_USER }}
+        host: ${{ vars.WEB_HOST }}
+        verify_only: ${{ inputs.verify_only }}
 ```
 
-`site_url` 是 Actions 显示的站点地址。SSH 连接目标由生产环境指定。上面假定调用方在手动入口定义了布尔输入 `verify_only`；也可以显式传入布尔值。产物使用其他名称时传入 `artifact_name`。
+`environment.url` 是 Actions 显示的站点地址。SSH 连接目标由生产环境指定。上面假定调用方在手动入口定义了布尔输入 `verify_only`；也可以显式传入布尔值。产物使用其他名称时传入 `artifact_name`。
 
 ## 版本切换与维护
 
