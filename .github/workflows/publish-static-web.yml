@@ -1,0 +1,50 @@
+name: Publish static Web
+on:
+  workflow_call:
+    inputs:
+      site_url:
+        type: string
+        required: true
+      artifact_name:
+        type: string
+        default: production-web
+      verify_only:
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    environment:
+      name: production
+      url: ${{ inputs.site_url }}
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: ${{ inputs.artifact_name }}
+      - name: Deliver verified Web archive
+        env:
+          SSH_KEY: ${{ secrets.WEB_DEPLOY_KEY }}
+          KNOWN_HOSTS: ${{ vars.WEB_KNOWN_HOSTS }}
+          DEPLOY_USER: ${{ vars.WEB_DEPLOY_USER }}
+          WEB_HOST: ${{ vars.WEB_HOST }}
+          VERIFY_ONLY: ${{ inputs.verify_only }}
+        run: |
+          set -euo pipefail
+          umask 077
+          key="$RUNNER_TEMP/web-key"
+          hosts="$RUNNER_TEMP/web-hosts"
+          trap 'rm -f "$key" "$hosts"' EXIT
+          printf '%s\n' "${SSH_KEY:?}" > "$key"
+          unset SSH_KEY
+          printf '%s\n' "${KNOWN_HOSTS:?}" > "$hosts"
+          digest=$(sha256sum web.tar.gz | cut -d' ' -f1)
+          operation=publish
+          if [[ "$VERIFY_ONLY" == true ]]; then operation=verify; fi
+          ssh -i "$key" -o BatchMode=yes -o IdentitiesOnly=yes -o ConnectTimeout=15 \
+            -o StrictHostKeyChecking=yes -o UserKnownHostsFile="$hosts" \
+            -l "${DEPLOY_USER:?}" -- "${WEB_HOST:?}" "$operation $GITHUB_SHA $digest" < web.tar.gz
