@@ -1,0 +1,53 @@
+name: Publish static Web
+description: Verify or publish a packaged static Web artifact over SSH
+inputs:
+  ssh_key:
+    description: Dedicated private key for this site
+    required: true
+  known_hosts:
+    description: Trusted OpenSSH host key record
+    required: true
+  deploy_user:
+    description: Site-specific SSH publisher
+    required: true
+  host:
+    description: SSH host
+    required: true
+  artifact_name:
+    description: Same-run artifact containing web.tar.gz
+    default: production-web
+  verify_only:
+    description: Validate without switching the active release
+    default: 'false'
+runs:
+  using: composite
+  steps:
+    - uses: actions/download-artifact@v4
+      with:
+        name: ${{ inputs.artifact_name }}
+    - name: Deliver verified Web archive
+      shell: bash
+      env:
+        SSH_KEY: ${{ inputs.ssh_key }}
+        KNOWN_HOSTS: ${{ inputs.known_hosts }}
+        DEPLOY_USER: ${{ inputs.deploy_user }}
+        WEB_HOST: ${{ inputs.host }}
+        VERIFY_ONLY: ${{ inputs.verify_only }}
+      run: |
+        set -euo pipefail
+        umask 077
+        key="$RUNNER_TEMP/web-key"
+        hosts="$RUNNER_TEMP/web-hosts"
+        trap 'rm -f "$key" "$hosts"' EXIT
+        printf '%s\n' "${SSH_KEY:?}" > "$key"
+        unset SSH_KEY
+        printf '%s\n' "${KNOWN_HOSTS:?}" > "$hosts"
+        digest=$(sha256sum web.tar.gz | cut -d' ' -f1)
+        case "$VERIFY_ONLY" in
+          true) operation=verify ;;
+          false) operation=publish ;;
+          *) echo "verify_only must be true or false" >&2; exit 1 ;;
+        esac
+        ssh -i "$key" -o BatchMode=yes -o IdentitiesOnly=yes -o ConnectTimeout=15 \
+          -o StrictHostKeyChecking=yes -o UserKnownHostsFile="$hosts" \
+          -l "${DEPLOY_USER:?}" -- "${WEB_HOST:?}" "$operation $GITHUB_SHA $digest" < web.tar.gz
